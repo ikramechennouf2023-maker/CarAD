@@ -1,0 +1,22 @@
+# Données et résultats (trop lourds / sur Google Drive)
+data/
+blender/
+*.zip
+verification/
+outputs/
+resultats/
+
+# Modèles
+*.pt
+*.pth
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Mac / éditeurs
+.DS_Store
+.vscode/
