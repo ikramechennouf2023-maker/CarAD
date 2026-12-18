@@ -24,7 +24,10 @@ class PatchCore:
     def __init__(self, device=None, ratio_coreset=0.1, dim=1024, poids_imagenet=True, sigma=4):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         poids = torchvision.models.Wide_ResNet50_2_Weights.IMAGENET1K_V1 if poids_imagenet else None
-        self.cnn = torchvision.models.wide_resnet50_2(weights=poids).eval().to(self.device)
+        cnn = torchvision.models.wide_resnet50_2(weights=poids)
+        cnn.layer4 = torch.nn.Identity()      # couches inutiles pour PatchCore :
+        cnn.fc = torch.nn.Identity()          # on les enlève (≈ 2/3 de mémoire en moins)
+        self.cnn = cnn.eval().to(self.device)
         self.ratio = ratio_coreset
         self.dim = dim
         self.sigma = sigma
@@ -70,6 +73,20 @@ class PatchCore:
         n = max(1, int(len(X) * self.ratio))
         self.banque = self._coreset(X, n).to(self.device)
         return {"zones_vues": len(X), "zones_gardees": n}
+
+    @torch.no_grad()
+    def reduire(self, n):
+        """Garde seulement n zones de la banque (pour une application plus légère)."""
+        if n < len(self.banque):
+            self.banque = self._coreset(self.banque.cpu(), n).to(self.device)
+
+    def exporter(self, chemin, **infos):
+        """Enregistre la banque (en float16) + les infos de la vue (boîte, seuils…)."""
+        torch.save({"banque": self.banque.half().cpu(), **infos}, chemin)
+
+    def utiliser(self, modele):
+        """Charge la banque d'une vue exportée (dictionnaire lu avec torch.load)."""
+        self.banque = modele["banque"].float().to(self.device)
 
     @torch.no_grad()
     def predire(self, images, batch=8):
