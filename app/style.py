@@ -13,13 +13,14 @@ CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 html, body, [class*="css"], .stApp, button, input, textarea { font-family: 'Inter', sans-serif; }
 .stApp { background: #0A0C10; color: #E6EDF3; }
-header[data-testid="stHeader"] { display: none; }
+header[data-testid="stHeader"] { background: transparent; height: 2.2rem; }
+[data-testid="stToolbar"] { right: 1rem; }
 .block-container { padding-top: 1rem; padding-bottom: 2rem; max-width: 1500px; }
 h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 
 /* ---- barre du haut ---- */
-.st-key-topbar { background: #0F1218; border: 1px solid #232834; border-radius: 12px; padding: 10px 16px 6px; margin-bottom: 6px; }
-.brand-title { font-size: 1.3rem; font-weight: 800; color: #FFFFFF; letter-spacing: .03em; line-height: 1.2; }
+.st-key-topbar { background: #0F1218; border: 1px solid #232834; border-radius: 12px; padding: 12px 16px 14px; margin-bottom: 6px; }
+.brand-title { font-size: 2.1rem; font-weight: 800; color: #FFFFFF; letter-spacing: .02em; line-height: 1.1; white-space: nowrap; }
 .brand-title span { color: #FF5F00; }
 .brand-badge { display: inline-block; font-size: .68rem; color: #FF8A4C; background: rgba(255,95,0,.12);
   border: 1px solid rgba(255,95,0,.35); padding: 2px 9px; border-radius: 999px; margin-top: 4px; }
@@ -27,7 +28,7 @@ h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 .status-pill { display: inline-block; color: #22C55E; background: rgba(34,197,94,.1); border: 1px solid rgba(34,197,94,.3);
   padding: 3px 10px; border-radius: 999px; font-weight: 700; letter-spacing: .03em; }
 [class*="st-key-nav_"] [data-testid="stPageLink"] a { justify-content: center; border-radius: 8px; padding: 6px 4px; }
-[class*="st-key-nav_"] [data-testid="stPageLink"] p { color: #8B949E; font-size: .82rem; text-align: center; }
+[class*="st-key-nav_"] [data-testid="stPageLink"] p { color: #8B949E; font-size: .78rem; text-align: center; white-space: normal; word-break: keep-all; line-height: 1.15; }
 [class*="st-key-nav_"] [data-testid="stPageLink"] a:hover { background: #171B24; }
 .st-key-nav_actif [data-testid="stPageLink"] a { background: #171B24; border-bottom: 2px solid #FF5F00; border-radius: 8px 8px 2px 2px; }
 .st-key-nav_actif [data-testid="stPageLink"] p { color: #FFFFFF; font-weight: 700; }
@@ -39,11 +40,11 @@ h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 .label { font-size: .68rem; color: #8B949E; text-transform: uppercase; letter-spacing: .06em; }
 
 /* ---- KPIs ---- */
-.kpis { display: flex; gap: 0; align-items: center; justify-content: space-around; }
-.kpi { flex: 1; text-align: center; padding: 0 6px; border-left: 1px solid #232834; min-width: 0; }
+.kpis { display: flex; flex-wrap: wrap; gap: 6px 0; align-items: flex-start; justify-content: space-around; }
+.kpi { flex: 1 1 70px; text-align: center; padding: 0 4px; border-left: 1px solid #232834; min-width: 70px; }
 .kpi:first-child { border-left: none; }
-.kpi-num { font-size: 1.6rem; font-weight: 800; color: #FFFFFF; line-height: 1.1; }
-.kpi-lbl { font-size: .66rem; color: #8B949E; text-transform: uppercase; letter-spacing: .05em; }
+.kpi-num { white-space: nowrap; font-size: 1.45rem; font-weight: 800; color: #FFFFFF; line-height: 1.1; }
+.kpi-lbl { word-break: keep-all; font-size: .6rem; color: #8B949E; text-transform: uppercase; letter-spacing: .05em; }
 
 /* ---- cartes d'anomalies ---- */
 .defect { background: #171B24; border: 1px solid #262C3A; border-left: 4px solid #EF4444; border-radius: 8px; padding: 8px 12px; margin-bottom: 4px; }
@@ -52,7 +53,7 @@ h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 .defect-head { display: flex; justify-content: space-between; align-items: center; }
 .defect-name { font-size: .86rem; font-weight: 600; margin-top: 3px; color: #E6EDF3; }
 .defect-sub { font-size: .74rem; color: #8B949E; }
-.badge { font-size: .64rem; font-weight: 800; padding: 2px 7px; border-radius: 4px; letter-spacing: .05em; }
+.badge { white-space: nowrap; display: inline-block; font-size: .62rem; font-weight: 800; padding: 2px 7px; border-radius: 4px; letter-spacing: .05em; }
 .CRITICAL .badge, .badge.CRITICAL { background: rgba(239,68,68,.18); color: #F87171; }
 .MAJOR .badge, .badge.MAJOR { background: rgba(245,158,11,.18); color: #FBBF24; }
 .MINOR .badge, .badge.MINOR { background: rgba(234,179,8,.18); color: #FDE047; }
@@ -67,7 +68,9 @@ h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 .stButton > button[kind="primary"], .stDownloadButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {
   background: linear-gradient(135deg, #FF5F00, #E04F00); color: #FFFFFF; border: none; box-shadow: 0 0 18px rgba(255,95,0,.28); }
 .stButton > button[kind="primary"]:hover { background: linear-gradient(135deg, #FF731D, #FF5F00); }
-[class*="st-key-mini"] .stButton > button { font-size: .66rem; padding: 2px 8px; min-height: 0; height: 26px; }
+[class*="st-key-mini"] .stButton > button { font-size: .7rem; padding: 2px 6px; min-height: 0; height: 28px; white-space: nowrap; }
+[class*="st-key-mini"] .stButton > button p { white-space: nowrap; overflow: visible; }
+.vignette { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 4px; }
 
 /* ---- widgets ---- */
 [data-testid="stWidgetLabel"] p { font-size: .68rem; color: #8B949E; text-transform: uppercase; letter-spacing: .06em; }
@@ -77,7 +80,7 @@ h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 [data-testid="stFileUploaderDropzoneInstructions"] span { display: none; }
 [data-testid="stFileUploaderDropzoneInstructions"] > div::before { content: "Glisser-déposer une photo ici"; font-size: .82rem; color: #E6EDF3; }
 [data-testid="stFileUploaderDropzoneInstructions"] > div::after { content: "PNG ou JPG · 20 Mo max"; display: block; font-size: .7rem; color: #8B949E; }
-[data-testid="stFileUploaderDropzone"] button { font-size: 0 !important; }
+[data-testid="stFileUploaderDropzone"] button * { display: none !important; }
 [data-testid="stFileUploaderDropzone"] button::after { content: "Parcourir"; font-size: .8rem; }
 </style>
 """

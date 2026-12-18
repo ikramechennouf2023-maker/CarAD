@@ -49,7 +49,10 @@ def voiture_demo(vues, proba_defaut=0.5):
         sains = [t for t in types if t.name == "good"]
         defauts = [t for t in types if t.name != "good"]
         dossier = random.choice(defauts) if (random.random() < proba_defaut and defauts) else (sains or types)[0]
-        photo = random.choice(sorted(dossier.glob("*.png")) + sorted(dossier.glob("*.jpg")))
+        photos = sorted(p for p in dossier.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
+        if not photos:
+            continue
+        photo = random.choice(photos)
         choix[vue] = (photo, dossier.name)
     return choix
 
@@ -69,13 +72,13 @@ def relire(controle):
     m = modeles[controle["vue"]]
     z = np.load(controle["carte"])
     carte = z["carte"].astype(np.float32)
-    masque = ia.masque_defauts(z["image"], carte, m["seuil_pixel"])
+    masque = ia.masque_defauts(z["image"], carte, ia.seuil_zone(m))
     res = {"vue": controle["vue"], "image": z["image"], "carte": carte, "score": controle["score"],
            "defaut": bool(controle["defaut"]), "vmax": m["vmax"], "score_min": m["score_min"],
            "seuil_image": m["seuil_image"], "seuil_pixel": m["seuil_pixel"], "masque": masque, "boite": tuple(m["boite"])}
     res["zones"] = ia.zones(masque, m["taille"], carte) if res["defaut"] else []
     for zz in res["zones"]:
-        zz["indice"], zz["niveau"] = ia.gravite(zz, m["seuil_pixel"], m["vmax"])
+        zz["indice"], zz["niveau"] = ia.gravite(zz, ia.seuil_zone(m), m["vmax"])
     return res
 
 
@@ -178,29 +181,47 @@ def page_hub():
         source = c2.selectbox("Source des images", sources)
         c3.selectbox("Vue de la caméra", vues, key="vue_active", format_func=lambda v: ia.NOMS_VUES[v])
         facteur = c4.slider("Seuil d'alerte (× seuil appris)", 0.50, 1.50, 1.00, 0.05)
-        lancer = c5.button("LANCER L'INSPECTION IA", type="primary", use_container_width=True)
+        lancer = c5.button("🎲 NOUVELLE INSPECTION" if source.startswith("Démo") else "RELANCER L'INSPECTION", type="primary", use_container_width=True)
     vue_active = ss.vue_active
 
     # ---- choix des photos ----
+    ss.setdefault("cle_analyse", None); ss.setdefault("demo_id", 0)
     if source.startswith("Mes photos"):
-        with st.expander("📤 Photos du véhicule (1 à 4 vues)", expanded=not ss.hub):
+        with st.expander("📤 Photos du véhicule (1 à 4 vues) · l'analyse se lance toute seule", expanded=not ss.hub):
             cols = st.columns(len(vues))
+            ids = []
             for col, v in zip(cols, vues):
                 f = col.file_uploader(ia.NOMS_VUES[v], type=["png", "jpg", "jpeg"], key=f"up_{v}")
                 if f:
-                    ss.photos[v] = lire_photo(f); ss.verite.pop(v, None)
-    elif lancer:
-        for v, (p, t) in voiture_demo(vues).items():
-            ss.photos[v] = cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
-            ss.verite[v] = f"{t} · {p.name}"
+                    ids.append((v, f.file_id))
+                    if ss.get(f"id_{v}") != f.file_id:
+                        ss.photos[v] = lire_photo(f); ss.verite.pop(v, None); ss[f"id_{v}"] = f.file_id
+                else:
+                    ss.photos.pop(v, None); ss.pop(f"id_{v}", None)
+        cle = ("upload", tuple(ids), facteur)
+    else:
+        if lancer or ss.get("source_prec") != source or not ss.verite:
+            demo = voiture_demo(vues)
+            if not demo:
+                st.error(f"Aucune image de démo trouvée dans {DOSSIER_BLENDER}")
+            ss.photos, ss.verite = {}, {}
+            for v, (p, t) in demo.items():
+                ss.photos[v] = cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
+                ss.verite[v] = f"{t} · {p.name}"
+            ss.demo_id += 1
+        cle = ("demo", ss.demo_id, facteur)
+    ss.source_prec = source
 
-    if lancer:
-        if not ss.photos:
-            st.warning("Ajoute au moins une photo.")
-        else:
+    # ---- analyse automatique dès que les photos ou le seuil changent ----
+    if lancer or cle != ss.cle_analyse:
+        ss.cle_analyse = cle
+        photos = {v: img for v, img in ss.photos.items() if img is not None}
+        if photos:
             with st.spinner("Inspection PatchCore en cours…"):
-                ss.hub = {v: ia.analyser(img, v, facteur) for v, img in ss.photos.items() if img is not None}
+                ss.hub = {v: ia.analyser(img, v, facteur) for v, img in photos.items()}
             ss.decisions = {}
+        else:
+            ss.hub = {}
 
     res = ss.hub
     gauche, droite = st.columns([2.15, 1], gap="medium")
@@ -214,8 +235,8 @@ def page_hub():
             st.image(ia.hud(r, couche), use_container_width=True)
         else:
             st.markdown('<div class="vide"><div style="font-size:1.1rem;font-weight:600;color:#E6EDF3">Zone d\'inspection</div>'
-                        '<div style="font-size:.85rem;margin-top:6px">Ajoute des photos (ou choisis la démo Blender), puis clique sur '
-                        '<b style="color:#FF5F00">LANCER L\'INSPECTION IA</b>.</div></div>', unsafe_allow_html=True)
+                        '<div style="font-size:.85rem;margin-top:6px">Ajoute des photos dans « Photos du véhicule » : '
+                        '<b style="color:#FF5F00">l\'analyse se lance toute seule</b>. Ou choisis la démo Blender.</div></div>', unsafe_allow_html=True)
         st.radio("Couche", ["Photo", "Carte de chaleur", "Masque"], horizontal=True, key="couche",
                  index=1, label_visibility="collapsed")
         cols = st.columns(len(vues))
@@ -226,10 +247,10 @@ def page_hub():
                     st.markdown(f'<div class="vide" style="padding:38px 6px;font-size:.75rem">{ia.NOMS_VUES[v]}</div>', unsafe_allow_html=True)
                     continue
                 st.image(ia.hud(rv, "Photo"), use_container_width=True)
-                niv = "CRITICAL" if rv["zones"] else "OK"
-                txt = f"{len(rv['zones'])} ANOMALIE(S)" if rv["zones"] else "OK"
-                st.markdown(f'<div style="display:flex;justify-content:space-between"><span class="label">{ia.NOMS_VUES[v]}</span>'
-                            f'<span class="badge {niv}">{txt}</span></div>', unsafe_allow_html=True)
+                n = len(rv["zones"])
+                niv, txt = ("CRITICAL", f"⚠ {n} ANOMALIE{'S' if n > 1 else ''}") if n else ("OK", "✓ OK")
+                st.markdown(f'<div class="vignette"><span class="label">{ia.NOMS_VUES[v]}</span>'
+                            f'<span><span class="badge {niv}">{txt}</span></span></div>', unsafe_allow_html=True)
                 with st.container(key=f"mini_voir_{v}"):
                     st.button("Voir", key=f"voir_{v}", use_container_width=True,
                               on_click=lambda v=v: ss.__setitem__("vue_active", v))
@@ -249,7 +270,7 @@ def page_hub():
             k.markdown(f"""<div class="kpis">
   <div class="kpi"><div class="kpi-num">{len(actives)}</div><div class="kpi-lbl">Anomalies</div></div>
   <div class="kpi"><div class="kpi-num">{moy:.0f}%</div><div class="kpi-lbl">Indice moyen</div></div>
-  <div class="kpi"><div class="kpi-num" style="color:{COUL_NIVEAU.get(niv, '#8B949E')};font-size:1.2rem;line-height:1.9rem">{niv}</div><div class="kpi-lbl">Gravité</div></div>
+  <div class="kpi"><div class="kpi-num" style="color:{COUL_NIVEAU.get(niv, '#8B949E')};font-size:1.05rem;line-height:2rem">{niv}</div><div class="kpi-lbl">Gravité</div></div>
 </div>""", unsafe_allow_html=True)
 
         with st.container(key="panel_triage"):
@@ -263,10 +284,10 @@ def page_hub():
                                    f"zone {z['position']} · {z['surface']} px",
                                    f"indice {z['indice'] * 100:.0f}%" + (f" · {dec}" if dec else ""), ignore=dec == "ignorée")
                 with st.container(key=f"mini_{cle}"):
-                    b1, b2, _ = st.columns([1.3, 1, 1.2])
-                    b1.button("APPROUVER", key=f"ok_{cle}", use_container_width=True,
+                    b1, b2 = st.columns(2)
+                    b1.button("✓ Valider", key=f"ok_{cle}", use_container_width=True,
                               on_click=lambda c=cle: ss.decisions.__setitem__(c, "approuvée"))
-                    b2.button("IGNORER", key=f"no_{cle}", use_container_width=True,
+                    b2.button("✕ Ignorer", key=f"no_{cle}", use_container_width=True,
                               on_click=lambda c=cle: ss.decisions.__setitem__(c, "ignorée"))
             for v, rv in res.items():
                 if not rv["zones"]:

@@ -85,6 +85,12 @@ def masque_defauts(img, carte, seuil_pixel):
     return cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0
 
 
+def seuil_zone(m, facteur=1.0):
+    """Seuil des zones rouges : jamais plus bas que 90 % du seuil d'image.
+    (Une voiture saine n'atteint presque jamais le seuil d'image : ce qui le dépasse est vraiment anormal.)"""
+    return max(m["seuil_pixel"], 0.9 * m["seuil_image"]) * facteur
+
+
 def analyser(image_rgb, vue, facteur=1.0):
     """facteur = réglage du seuil d'alerte (1 = seuil appris ; < 1 plus sensible ; > 1 moins sensible)."""
     pc, modeles = charger()
@@ -93,7 +99,7 @@ def analyser(image_rgb, vue, facteur=1.0):
     pc.utiliser(m)
     cartes, scores = pc.predire(img[None])
     carte, score = cartes[0], float(scores[0])
-    seuil_img, seuil_pix = m["seuil_image"] * facteur, m["seuil_pixel"] * facteur
+    seuil_img, seuil_pix = m["seuil_image"] * facteur, seuil_zone(m, facteur)
     masque = masque_defauts(img, carte, seuil_pix)
     defaut = score > seuil_img
     liste = zones(masque, m["taille"], carte) if defaut else []
