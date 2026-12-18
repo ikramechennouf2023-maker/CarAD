@@ -23,6 +23,11 @@ Images en 512×512, RGB, fond noir. **1 180 fichiers** au total.
 src/donnees.py        lecture des vues, découpe de la voiture, réparation des masques
 src/patchcore.py      PatchCore (Wide-ResNet-50, couches 2+3, coreset, k-NN)
 src/evaluation.py     Image AUROC, Pixel AUROC, figures
+app/app.py            application Streamlit « DEEP-INSPECT AI »
+app/ia_app.py         chargement des modèles exportés, analyse d'une photo, nouveaux dommages
+app/vues.py           pages : Inspection Hub, départ, retour, historique, analytics, opérateurs
+app/base.py           base SQLite (utilisateurs, locations, contrôles, dommages)
+app/style.py          thème sombre (noir carbone + orange)
 scripts/verifier_donnees.py   contrôle du dataset (comptes, masques, superpositions)
 notebooks/01_patchcore_voitures.ipynb   tout le pipeline dans Colab
 ```
@@ -41,3 +46,24 @@ python3 scripts/verifier_donnees.py chemin/vers/blender
 - **Découpe de la voiture** avant de réduire en 320×320 : les défauts font 0,04 à 1 % de l'image.
 - **Fermeture morphologique** (5×5) sur les masques pour boucher les lignes noires du rendu Blender.
 - **Coreset 10 %** pour garder une banque mémoire rapide.
+
+## Application (Streamlit)
+1. Dans le notebook, la partie **7** exporte `carad_avant.pt`, `carad_arriere.pt`, `carad_gauche.pt` et `carad_droite.pt`
+   dans Drive (`carad-resultats/modeles/`). Copie-les dans **`models/`**.
+2. *(optionnel)* Copie `resultats_auroc.csv` dans `models/` pour la page Analyse du modèle.
+3. *(optionnel, mode démo)* Copie le dossier `blender` de Fifi dans **`data/blender/`**.
+4. Lance :
+```bash
+pip install -r requirements.txt
+streamlit run app/app.py
+```
+Au premier lancement, l'app demande de créer le compte **administrateur**.
+
+| Page | Rôle |
+|---|---|
+| Inspection | analyser 1 à 4 vues : carte de chaleur, défauts numérotés, jauge, triage, rapport HTML |
+| Départ | photos des 4 vues au départ d'une location |
+| Retour | photos au retour → seulement les **nouveaux** dommages |
+| Historique | historique des locations et contrôles |
+| Analyse du modèle | AUROC et seuils de chaque vue |
+| Opérateurs (admin) | comptes agents / admins |
