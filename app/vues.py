@@ -1,5 +1,5 @@
 """
-Les pages de l'application CarAD · DEEP-INSPECT AI.
+Les pages de l'application CarAD.
 """
 import base64
 import random
@@ -203,8 +203,9 @@ def page_connexion():
     _, centre, _ = st.columns([1, 1.1, 1])
     with centre:
         st.markdown("<div style='height:8vh'></div>", unsafe_allow_html=True)
-        st.markdown('<div class="brand-title" style="font-size:2rem;text-align:center"><span>DEEP</span>-INSPECT AI</div>'
-                    '<p style="text-align:center;color:#8B949E">CarAD · contrôle des dommages des voitures de location</p>',
+        st.markdown('<div class="brand-title" style="font-size:3.4rem;text-align:center">Car<span>AD</span></div>'
+                    '<p class="mono" style="text-align:center;color:#64748B;font-size:.68rem;letter-spacing:.08em;margin:.4rem 0 1.2rem">'
+                    'AI ANOMALY DETECTION // BLENDER SYNTHETIC ENGINE</p>',
                     unsafe_allow_html=True)
         with st.container(key="panel_login"):
             if base.nb_utilisateurs() == 0:
