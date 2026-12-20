@@ -13,9 +13,11 @@ CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 html, body, [class*="css"], .stApp, button, input, textarea { font-family: 'Inter', sans-serif; }
 .stApp { background: #0A0C10; color: #E6EDF3; }
-header[data-testid="stHeader"] { background: transparent; height: 2.2rem; }
-[data-testid="stToolbar"] { right: 1rem; }
-.block-container { padding-top: 1rem; padding-bottom: 2rem; max-width: 1500px; }
+header[data-testid="stHeader"] { background: transparent; height: 2.6rem; pointer-events: none; }
+header[data-testid="stHeader"] * { pointer-events: none; }
+header[data-testid="stHeader"] button, header[data-testid="stHeader"] a,
+header[data-testid="stHeader"] [data-testid="stStatusWidget"] * { pointer-events: auto; }
+.block-container { padding-top: 2.8rem; padding-bottom: 2rem; max-width: 1500px; }
 h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 
 /* ---- barre du haut ---- */

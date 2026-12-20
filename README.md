@@ -69,7 +69,7 @@ Au premier lancement, l'app demande de créer le compte **administrateur**.
 | Opérateurs (admin) | comptes agents / admins |
 
 ## Rotation 360° (rendus de Fifi)
-1. Dans Blender : onglet **Scripting** → ouvrir `scripts/render_turntable.py` → régler `ETAT = "depart"` → ▶ Run Script.
+1. Dans Blender : onglet **Scripting** → ouvrir `blender/render_turntable.py` → régler `ETAT = "depart"` → ▶ Run Script.
 2. Ajouter les dommages sur la voiture → `ETAT = "retour"` → ▶ Run Script.
 3. Copier le dossier `turntable/` (à côté du fichier .blend) dans **`data/turntable/`** du projet.
 4. Vérifier `ANGLES_VUES` en haut de `app/vues.py` (angle de la caméra pour chaque vue).

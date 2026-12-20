@@ -16,17 +16,12 @@ import style
 import viewer360
 
 # 👉 DOSSIER DES IMAGES BLENDER (pour le mode démo) : copie ici le dossier « blender » de Fifi
-# Dataset de Fifi : on cherche à plusieurs endroits (sur le site en ligne : petit échantillon demo_data/voitures)
-_CANDIDATS = [base.RACINE / "data" / "blender", base.RACINE / "blender",
-              base.RACINE / "blender" / "blender", base.RACINE / "demo_data" / "voitures"]
-DOSSIER_BLENDER = next((d for d in _CANDIDATS if (d / "voiture_avant" / "test").exists()), _CANDIDATS[0])
+DOSSIER_BLENDER = base.RACINE / "data" / "blender"
 
-# 👉 RENDUS 360° DE FIFI (script scripts/render_turntable.py) :
+# 👉 RENDUS 360° DE FIFI (script blender/render_turntable.py) :
 #    data/turntable/depart/angle_000.png … angle_350.png   (voiture saine)
 #    data/turntable/retour/angle_000.png … angle_350.png   (même voiture, abîmée)
 DOSSIER_360 = base.RACINE / "data" / "turntable"
-if not DOSSIER_360.exists():
-    DOSSIER_360 = base.RACINE / "demo_data" / "turntable"
 # angle de la caméra (en degrés) qui correspond à chaque vue du modèle : à vérifier avec les rendus de Fifi
 ANGLES_VUES = {"avant": 0, "droite": 90, "arriere": 180, "gauche": 270}
 

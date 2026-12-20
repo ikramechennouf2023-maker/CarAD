@@ -171,3 +171,30 @@ def hud(res, couche="Carte de chaleur"):
         cv2.putText(img, f"DEFAUT {n:02d}", (tx, ty), cv2.FONT_HERSHEY_DUPLEX, 0.5, c, 1, cv2.LINE_AA)
         cv2.putText(img, f"indice {z.get('indice', 0) * 100:.0f}%", (tx, ty + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 237, 243), 1, cv2.LINE_AA)
     return img
+
+
+# ---------- AFFICHAGE SUR L'IMAGE ENTIÈRE (512×512) : pour le visualiseur 360° ----------
+
+def vers_512(res, masque, forme=(512, 512)):
+    """Replace un masque de la voiture découpée (320×320) dans l'image entière."""
+    x0, y0, x1, y1 = res["boite"]
+    plein = np.zeros(forme, np.uint8)
+    plein[y0:y1, x0:x1] = cv2.resize(masque.astype(np.uint8), (x1 - x0, y1 - y0), interpolation=cv2.INTER_NEAREST)
+    return plein > 0
+
+
+def dessiner_512(photo_rgb, res, nouveaux=None, anciens=()):
+    """La photo entière avec les dommages entourés (rouge = nouveau, orange = déjà là) et numérotés."""
+    img = cv2.resize(photo_rgb, (512, 512), interpolation=cv2.INTER_AREA) if photo_rgb.shape[:2] != (512, 512) else photo_rgb.copy()
+    nouveaux = res["zones"] if nouveaux is None else nouveaux
+    for couleur, liste in [((255, 160, 0), anciens), ((239, 68, 68), nouveaux)]:
+        for d in liste:
+            m = vers_512(res, d["masque"]).astype(np.uint8)
+            m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+            cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            cv2.drawContours(img, cs, -1, couleur, 2, cv2.LINE_AA)
+    for k, d in enumerate(nouveaux, 1):
+        ys, xs = np.where(vers_512(res, d["masque"]))
+        if len(xs):
+            cv2.putText(img, f"{k}", (int(xs.max()) + 6, max(14, int(ys.min()))), cv2.FONT_HERSHEY_DUPLEX, 0.6, (239, 68, 68), 1, cv2.LINE_AA)
+    return img
