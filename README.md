@@ -1,78 +1,133 @@
-# 🚗 CarAD : Car Anomaly Detection
+# Détection et Classification Automatique des Bâtiments Endommagés par Deep Learning
 
-Détection et **localisation** de défauts (rayure, tache, peinture, fissure, bosse) sur des voitures,
-avec **PatchCore**. Le modèle apprend **uniquement** sur des voitures saines.
+Détection et classification automatique des dommages aux bâtiments à partir d'images satellitaires, en utilisant une architecture siamoise DINOv3-UperNet. Projet de stage réalisé au sein du **FSEC** (Fonds de Solidarité contre les Événements Catastrophiques, Maroc), avec évaluation sur le dataset **xBD** et application réelle au **séisme d'Al Haouz** (8 septembre 2023).
 
-*Projet du module Réseaux de neurones convolutifs · Pr. Karim Elmoutaoukil · EIDIA – UEMF*
+## 📋 Contexte
 
-## Données
-Voitures rendues dans **Blender**, au format **MVTec AD**. Pour chaque vue (avant, arrière, gauche, droite) :
+Après une catastrophe naturelle, l'évaluation rapide des dommages aux bâtiments est essentielle pour organiser les secours et l'indemnisation des victimes. Les méthodes traditionnelles (inspections de terrain) sont lentes et coûteuses en ressources humaines. Ce projet explore l'utilisation d'un modèle de Deep Learning pré-entraîné pour automatiser cette évaluation à partir d'images satellitaires pré/post-catastrophe.
 
-| Dossier | Contenu |
+## 🎯 Ce que fait ce projet
+
+- Évalue un modèle DINOv3-UperNet pré-entraîné sur le dataset de référence **xBD**
+- Applique ce modèle à un cas réel : le séisme d'Al Haouz (Maroc, 2023)
+- Compare les performances entre imagerie **Sentinel-2** (gratuite, 10 m/pixel) et **Pléiades** (commerciale, ~0,5 m/pixel)
+- Valide les résultats face à un référentiel officiel de dommages (**Copernicus EMS**)
+- Analyse la calibration des probabilités et la robustesse du seuil de confiance
+- Propose une application de démonstration interactive (**Streamlit**)
+
+## 🏗️ Architecture et pipeline
+
+```
+Images pré/post-catastrophe
+        │
+        ▼
+Découpage en tuiles 512×512
+        │
+        ▼
+Normalisation (statistiques ImageNet)
+        │
+        ▼
+Backbone DINOv3 (siamois)
+        │
+        ▼
+Décodeur UperNet
+        │
+        ▼
+Logits (1, 4, H, W)
+        │
+        ▼
+Softmax + calibration (T = 1,1719)
+        │
+        ▼
+Carte de dommages (par pixel)
+        │
+        ▼
+Agrégation par empreinte de bâtiment
+        │
+        ▼
+Classe de dommage par bâtiment
+   (No Damage / Minor / Major / Destroyed)
+```
+
+> **Note** : le modèle DINOv3-UperNet utilisé était déjà pré-entraîné et fourni au format ONNX. Le travail de ce projet porte sur la reconstruction du pipeline d'inférence, le prétraitement, l'évaluation, l'analyse de généralisation et l'application opérationnelle — pas sur l'entraînement du modèle.
+
+## 📊 Résultats clés
+
+### Évaluation sur le dataset xBD
+
+| Métrique | Valeur |
 |---|---|
-| `train/good` | 120 images saines (entraînement) |
-| `test/good` | 35 images saines |
-| `test/<défaut>` | 14 images par défaut × 5 défauts |
-| `ground_truth/<défaut>` | masques binaires des défauts |
+| Accuracy globale | 95,55 % |
+| F1-Score pondéré | 94,47 % |
+| Accuracy — scènes Mexico | 99,46 % |
+| Accuracy — scènes Palu | 91,64 % |
 
-Images en 512×512, RGB, fond noir. **1 180 fichiers** au total.
-⚠️ Les données ne sont **pas** sur GitHub : `blender.zip` est sur Google Drive.
+### Application au séisme d'Al Haouz
 
-## Structure
+| Indicateur | Sentinel-2 (10 m) | Pléiades (~0,5 m) |
+|---|---|---|
+| Recall sur 93 bâtiments confirmés (Copernicus EMS) | **0 %** | — |
+| Confiance calibrée moyenne | 0,250 | 0,46 – 0,61 |
+
+**Constat principal** : le modèle, excellent sur son domaine d'entraînement (xBD), voit ses performances s'effondrer sur imagerie Sentinel-2 (résolution 10 m), mais retrouve des niveaux de confiance satisfaisants sur imagerie Pléiades (résolution sub-métrique, proche du domaine d'entraînement). Ce résultat suggère que la résolution spatiale constitue un facteur majeur expliquant les performances observées, avec une implication opérationnelle directe pour le FSEC : l'évaluation fiable des dommages avec ce type de modèle nécessite une imagerie à très haute résolution.
+
+## 📁 Structure du dépôt
+
 ```
-src/donnees.py        lecture des vues, découpe de la voiture, réparation des masques
-src/patchcore.py      PatchCore (Wide-ResNet-50, couches 2+3, coreset, k-NN)
-src/evaluation.py     Image AUROC, Pixel AUROC, figures
-app/app.py            application Streamlit « DEEP-INSPECT AI »
-app/ia_app.py         chargement des modèles exportés, analyse d'une photo, nouveaux dommages
-app/vues.py           pages : Inspection Hub, départ, retour, historique, analytics, opérateurs
-app/base.py           base SQLite (utilisateurs, locations, contrôles, dommages)
-app/style.py          thème sombre (noir carbone + orange)
-scripts/verifier_donnees.py   contrôle du dataset (comptes, masques, superpositions)
-notebooks/01_patchcore_voitures.ipynb   tout le pipeline dans Colab
+.
+├── main.py                        # Point d'entrée principal du pipeline
+├── config.py / config.yaml        # Configuration du projet
+├── calibration.json               # Paramètres de calibration du modèle
+├── requirements.txt               # Dépendances Python
+├── scripts/
+│   ├── pipeline_principal/        # Pipeline complet : tuilage, inférence, 
+│   │                               # évaluation, visualisation
+│   └── preparation_pleiades/      # Scripts spécifiques au traitement 
+│                                   # des images Pléiades (Al Haouz)
+├── model_dinov3_3/                # Notebooks et exports de synthèse
+└── structure.txt                  # Arborescence détaillée du projet
 ```
 
-## Lancer
-1. Mettre `blender.zip` dans **Mon Drive**.
-2. Ouvrir `notebooks/01_patchcore_voitures.ipynb` dans **Google Colab** (GPU T4).
-3. *Exécution → Tout exécuter*.
+> Les dossiers de données volumineux (`input/`, `model/`, `outputs/`, `tensors/`, `tiles/`) ne sont pas versionnés sur ce dépôt en raison de leur taille (plusieurs Go) — voir `.gitignore`.
 
-Vérifier le dataset en local :
+## ⚙️ Installation
+
 ```bash
-python3 scripts/verifier_donnees.py chemin/vers/blender
+git clone https://github.com/ikramechennouf2023-maker/earthquake-damage-assessment.git
+cd earthquake-damage-assessment
+python -m venv .venv
+source .venv/bin/activate  # ou .venv\Scripts\activate sous Windows
+pip install -r requirements.txt --break-system-packages
 ```
 
-## Choix importants
-- **Découpe de la voiture** avant de réduire en 320×320 : les défauts font 0,04 à 1 % de l'image.
-- **Fermeture morphologique** (5×5) sur les masques pour boucher les lignes noires du rendu Blender.
-- **Coreset 10 %** pour garder une banque mémoire rapide.
+## 🛠️ Technologies utilisées
 
-## Application (Streamlit)
-1. Dans le notebook, la partie **7** exporte `carad_avant.pt`, `carad_arriere.pt`, `carad_gauche.pt` et `carad_droite.pt`
-   dans Drive (`carad-resultats/modeles/`). Copie-les dans **`models/`**.
-2. *(optionnel)* Copie `resultats_auroc.csv` dans `models/` pour la page Analyse du modèle.
-3. *(optionnel, mode démo)* Copie le dossier `blender` de Fifi dans **`data/blender/`**.
-4. Lance :
-```bash
-pip install -r requirements.txt
-streamlit run app/app.py
-```
-Au premier lancement, l'app demande de créer le compte **administrateur**.
+- **Modèle** : DINOv3 (backbone, Meta AI) + UperNet (décodeur de segmentation)
+- **Inférence** : ONNX Runtime (avec accélération CoreML sur macOS)
+- **Traitement géospatial** : Rasterio, GeoPandas, Shapely, PyProj
+- **Traitement d'image** : Pillow, OpenCV, NumPy
+- **Évaluation** : Scikit-learn
+- **Application de démonstration** : Streamlit
+- **Langage** : Python 3
 
-| Page | Rôle |
-|---|---|
-| Inspection | analyser 1 à 4 vues : carte de chaleur, défauts numérotés, jauge, triage, rapport HTML |
-| Départ | photos des 4 vues au départ d'une location |
-| Retour | photos au retour → seulement les **nouveaux** dommages |
-| Historique | historique des locations et contrôles |
-| Analyse du modèle | AUROC et seuils de chaque vue |
-| Opérateurs (admin) | comptes agents / admins |
+## 📚 Données
 
-## Rotation 360° (rendus de Fifi)
-1. Dans Blender : onglet **Scripting** → ouvrir `blender/render_turntable.py` → régler `ETAT = "depart"` → ▶ Run Script.
-2. Ajouter les dommages sur la voiture → `ETAT = "retour"` → ▶ Run Script.
-3. Copier le dossier `turntable/` (à côté du fichier .blend) dans **`data/turntable/`** du projet.
-4. Vérifier `ANGLES_VUES` en haut de `app/vues.py` (angle de la caméra pour chaque vue).
+- **[xBD](https://xview2.org/)** — dataset de référence pour l'évaluation des dommages post-catastrophe (Gupta et al., 2019)
+- **Sentinel-2** — imagerie optique gratuite, programme Copernicus
+- **Pléiades** — imagerie commerciale à très haute résolution
+- **[Copernicus EMS](https://rapidmapping.emergency.copernicus.eu/EMSR695)** — référentiel officiel de dommages (activation EMSR695, séisme d'Al Haouz)
 
-Démo : onglet **Départ** (photos de démo) → onglet **Inspection** → source « Démo · retour par immatriculation » → taper la plaque.
-Sans rendus 360°, le visualiseur tourne entre les 4 vues.
+## 🎓 Contexte académique
+
+Projet réalisé dans le cadre d'un stage de fin d'études à l'**Université Euro-Méditerranéenne de Fès (UEMF)**, filière Ingénierie Digitale et Intelligence Artificielle, au sein du **Fonds de Solidarité contre les Événements Catastrophiques (FSEC)**, Maroc.
+
+## 👥 Auteurs
+
+- **Ikrame Chennouf**
+- **Firdawss El Hayouni**
+
+**Encadrante** : Mme Lamya Amghar
+
+## 📄 Licence
+
+Ce projet est distribué sous licence MIT — voir le fichier `LICENSE` pour plus de détails.
