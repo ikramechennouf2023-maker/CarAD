@@ -13,9 +13,18 @@ import base  # noqa: E402
 import style  # noqa: E402
 import vues  # noqa: E402
 
-st.set_page_config(page_title="DEEP-INSPECT AI · CarAD", page_icon="🚗", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="CarAD", page_icon="🚗", layout="wide", initial_sidebar_state="collapsed")
 style.appliquer()
 base.init_db()
+
+# Sur le site en ligne : le compte admin est créé à partir des Secrets (jamais écrit dans le code)
+if base.nb_utilisateurs() == 0:
+    try:
+        base.creer_utilisateur("admin", st.secrets["ADMIN_PASSWORD"], "admin", "Administrateur")
+        if "AGENT_PASSWORD" in st.secrets:
+            base.creer_utilisateur("agent1", st.secrets["AGENT_PASSWORD"], "agent", "Agent 1")
+    except Exception:
+        pass   # en local (pas de Secrets) : l'app propose de créer le compte admin
 
 u = st.session_state.get("utilisateur")
 if not u:
@@ -43,5 +52,6 @@ with st.container(key="topbar"):
     with cols[-1], st.container(key="mini_logout"):
         if st.button("Déconnexion", use_container_width=True):
             st.session_state.clear(); st.rerun()
+
 
 actuelle.run()

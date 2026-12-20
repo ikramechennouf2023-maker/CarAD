@@ -13,9 +13,72 @@ import streamlit as st
 import base
 import ia_app as ia
 import style
+import viewer360
 
 # 👉 DOSSIER DES IMAGES BLENDER (pour le mode démo) : copie ici le dossier « blender » de Fifi
-DOSSIER_BLENDER = base.RACINE / "data" / "blender"
+# Dataset de Fifi : on cherche à plusieurs endroits (sur le site en ligne : petit échantillon demo_data/voitures)
+_CANDIDATS = [base.RACINE / "data" / "blender", base.RACINE / "blender",
+              base.RACINE / "blender" / "blender", base.RACINE / "demo_data" / "voitures"]
+DOSSIER_BLENDER = next((d for d in _CANDIDATS if (d / "voiture_avant" / "test").exists()), _CANDIDATS[0])
+
+# 👉 RENDUS 360° DE FIFI (script scripts/render_turntable.py) :
+#    data/turntable/depart/angle_000.png … angle_350.png   (voiture saine)
+#    data/turntable/retour/angle_000.png … angle_350.png   (même voiture, abîmée)
+DOSSIER_360 = base.RACINE / "data" / "turntable"
+if not DOSSIER_360.exists():
+    DOSSIER_360 = base.RACINE / "demo_data" / "turntable"
+# angle de la caméra (en degrés) qui correspond à chaque vue du modèle : à vérifier avec les rendus de Fifi
+ANGLES_VUES = {"avant": 0, "droite": 90, "arriere": 180, "gauche": 270}
+
+
+def rendus_360(etat):
+    """Liste triée [(angle, chemin)] des rendus 360° (depart ou retour), vide s'ils n'existent pas."""
+    d = DOSSIER_360 / etat
+    if not d.exists():
+        return []
+    res = []
+    for p in d.iterdir():
+        chiffres = "".join(c for c in p.stem if c.isdigit())
+        if p.suffix.lower() in {".png", ".jpg", ".jpeg"} and chiffres:
+            res.append((float(chiffres), p))
+    return sorted(res)
+
+
+def rendu_cle(etat, vue):
+    """Le rendu 360° le plus proche de l'angle d'une vue (celui que l'IA analyse)."""
+    rendus = rendus_360(etat)
+    if not rendus:
+        return None
+    cible = ANGLES_VUES[vue]
+    return min(rendus, key=lambda r: min(abs(r[0] - cible), 360 - abs(r[0] - cible)))[1]
+
+
+def lire_rgb_chemin(p):
+    return cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
+
+
+def images_360(etat, analyses):
+    """Images du visualiseur : tous les rendus 360° (si Fifi les a faits), sinon les 4 vues.
+    analyses : {vue: (photo_rgb, res, nouveaux, anciens)} → dommages dessinés sur les angles analysés."""
+    rendus = rendus_360(etat)
+    cles = {rendu_cle(etat, v): v for v in analyses} if rendus else {}
+    def element(angle, vue, image):
+        photo, res, nouv, anc = analyses[vue]
+        n = len(nouv)
+        info = (f"<b style='color:#F87171'>{n} nouveau(x) dommage(s)</b>" if n else "<b style='color:#4ADE80'>aucun nouveau dommage</b>")
+        if anc:
+            info += f" · <span style='color:#FBBF24'>{len(anc)} déjà présent(s)</span>"
+        info += f"<br>vue analysée par l'IA · score {res['score']:.2f}"
+        return {"angle": angle, "image": ia.dessiner_512(photo, res, nouv, anc), "nom": ia.NOMS_VUES[vue], "info": info, "alerte": n > 0}
+    if rendus:
+        liste = []
+        for angle, p in rendus:
+            if p in cles:
+                liste.append(element(angle, cles[p], None))
+            else:
+                liste.append({"angle": angle, "image": cv2.resize(lire_rgb_chemin(p), (512, 512)), "nom": "", "info": "", "alerte": False})
+        return liste
+    return [element(ANGLES_VUES[v], v, None) for v in sorted(analyses, key=lambda v: ANGLES_VUES[v])]
 
 
 # ======================= OUTILS =======================
@@ -177,14 +240,20 @@ def page_hub():
         c1, c2, c3, c4, c5 = st.columns([2, 2, 2, 2, 1.8], vertical_alignment="bottom")
         locs = base.locations_en_cours()
         vehicule = c1.selectbox("Véhicule", ["Inspection libre (sans location)"] + [f"{l['immatriculation']} · {l['client']}" for l in locs])
-        sources = ["Mes photos (upload)"] + (["Démo · rendus Blender de Fifi", "Démo · scénario location (départ → retour)"]
-                                             if demo_disponible() else [])
+        sources = ["Mes photos (upload)"] + (["Démo · retour par immatriculation", "Démo · rendus Blender de Fifi",
+                                              "Démo · scénario location (départ → retour)"] if demo_disponible() else [])
         source = c2.selectbox("Source des images", sources)
         c3.selectbox("Vue de la caméra", vues, key="vue_active", format_func=lambda v: ia.NOMS_VUES[v])
         facteur = c4.slider("Seuil d'alerte (× seuil appris)", 0.50, 1.50, 1.00, 0.05)
-        lancer = c5.button("🎬 NOUVEAU SCÉNARIO" if "scénario" in source else "🎲 NOUVELLE INSPECTION" if source.startswith("Démo")
+        lancer = c5.button("🔄 ACTUALISER" if "immatriculation" in source else "🎬 NOUVEAU SCÉNARIO" if "scénario" in source else "🎲 NOUVELLE INSPECTION" if source.startswith("Démo")
                            else "RELANCER L'INSPECTION", type="primary", use_container_width=True)
     vue_active = ss.vue_active
+
+    # ---- démo : retour par immatriculation ----
+    if "immatriculation" in source:
+        ss.source_prec = source
+        page_retour_demo(vues)
+        return
 
     # ---- scénario de démo départ → retour ----
     if "scénario" in source:
@@ -345,33 +414,62 @@ def quatre_photos(cle):
     return fichiers
 
 
+def photos_demo_depart(vues):
+    """Photos d'une voiture saine pour le départ : rendus 360° de Fifi si présents, sinon images « good » du dataset."""
+    photos = {}
+    for v in vues:
+        p = rendu_cle("depart", v)
+        if p is None:
+            choix = [x for x in sorted((DOSSIER_BLENDER / f"voiture_{v}" / "test" / "good").iterdir())
+                     if x.suffix.lower() in {".png", ".jpg", ".jpeg"}] if (DOSSIER_BLENDER / f"voiture_{v}").exists() else []
+            p = random.choice(choix) if choix else None
+        if p is not None:
+            photos[v] = (lire_rgb_chemin(p), p.name)
+    return photos
+
+
 def page_depart():
     u = st.session_state.utilisateur
+    ss = st.session_state
+    vues = verifier_modeles()
     with st.container(key="panel_dep"):
         style.titre("Départ de location · état du véhicule")
         c1, c2 = st.columns(2)
-        immat = c1.text_input("Immatriculation", placeholder="12345-أ-6")
+        immat = c1.text_input("Immatriculation", placeholder="12345-A-6")
         client = c2.text_input("Client")
-        fichiers = quatre_photos("dep")
-        manque = [ia.NOMS_VUES[v] for v, f in fichiers.items() if f is None]
+        demo = (demo_disponible() or bool(rendus_360("depart"))) and st.toggle(
+            "📸 Utiliser les photos de démo (voiture saine de Fifi)", value=True)
+        if demo:
+            if "photos_dep_demo" not in ss or set(ss.photos_dep_demo) != set(vues):
+                ss.photos_dep_demo = photos_demo_depart(vues)
+            photos = {v: img for v, (img, _) in ss.photos_dep_demo.items()}
+            cols = st.columns(len(vues))
+            for col, v in zip(cols, vues):
+                if v in photos:
+                    col.image(photos[v], caption=f"{ia.NOMS_VUES[v]} · {ss.photos_dep_demo[v][1]}", use_container_width=True)
+        else:
+            fichiers = quatre_photos("dep")
+            photos = {v: lire_photo(f) for v, f in fichiers.items() if f is not None}
+        manque = [ia.NOMS_VUES[v] for v in vues if v not in photos]
         if manque:
             st.caption("Il manque : " + ", ".join(manque))
         go = st.button("ENREGISTRER LE DÉPART", type="primary", disabled=bool(manque) or not immat or not client)
     if go:
         loc = base.nouvelle_location(immat, client, u["identifiant"])
+        ss.pop("photos_dep_demo", None)
         with st.container(key="panel_dep_res"):
             style.titre(f"Location n° {loc} · {immat.upper()} · {client}")
-            cols = st.columns(len(fichiers))
+            cols = st.columns(len(photos))
             with st.spinner("Analyse des 4 vues…"):
-                for col, (v, f) in zip(cols, fichiers.items()):
-                    photo = lire_photo(f)
+                for col, (v, photo) in zip(cols, photos.items()):
                     res = ia.analyser(photo, v)
                     enregistrer(res, photo, loc, "depart", u["identifiant"])
                     col.image(ia.hud(res, "Photo"), use_container_width=True)
                     badge = (f'<span class="badge MAJOR">{len(res["zones"])} DÉFAUT(S) DÉJÀ PRÉSENT(S)</span>'
                              if res["zones"] else '<span class="badge OK">OK</span>')
                     col.markdown(f'<span class="label">{ia.NOMS_VUES[v]}</span> {badge}', unsafe_allow_html=True)
-            st.success("Départ enregistré. Les défauts déjà présents ne seront pas comptés au retour.")
+            st.success(f"Départ enregistré pour {immat.upper()}. Pour la démo du retour : onglet Inspection → "
+                       "« Démo · retour par immatriculation », puis tape cette immatriculation.")
 
 
 def afficher_comparaison(blocs, total, verites=None, cle="panel_ret_res"):
@@ -471,6 +569,7 @@ def scenario_location(agent, vues):
                 verites[v] = (f"saine · {p.name}", f"saine · {p2.name}")
         enregistrer(r_dep, img, loc, "depart", agent)
         enregistrer(r_ret, img2, loc, "retour", agent)
+        r_ret["image_orig"] = img2
         nouveaux, anciens = ia.nouveaux_dommages(r_ret["zones"], r_dep["zones"])
         for d in nouveaux:
             base.ajouter_dommage(loc, v, d)
@@ -490,8 +589,89 @@ def afficher_scenario(sc):
 <span style="color:#F59E0B">Orange</span> = défaut déjà présent au départ (pas compté) ·
 <span style="color:#EF4444">Rouge</span> = NOUVEAU dommage · la « vérité » vient des données Blender
 </div>""", unsafe_allow_html=True)
+    viewer360.afficher(images_360("aucun", {b[0]: (b[2]["image_orig"], b[2], b[3], b[4]) for b in sc["blocs"]}),
+                       titre="Voiture au retour · glisse pour tourner autour")
     afficher_comparaison(sc["blocs"], sc["total"], sc["verites"], cle="panel_scen_res")
     st.caption("Cette location est enregistrée : tu la retrouves dans l'onglet Historique.")
+
+
+
+# ======================= DÉMO : RETOUR PAR IMMATRICULATION =======================
+
+def normaliser_plaque(p):
+    return "".join(c for c in str(p).upper() if c.isalnum())
+
+
+def retour_demo(loc, agent, vues):
+    """Simule le retour de la voiture : rendus 360° « retour » de Fifi, sinon 1 à 2 vues avec un nouveau défaut."""
+    departs = {c["vue"]: c for c in base.controles(loc["id"], "depart")}
+    a_rendus = bool(rendus_360("retour"))
+    abimees = set() if a_rendus else set(random.sample(vues, random.choice([1, 2])))
+    analyses, blocs, verites, total = {}, [], {}, 0
+    for v in vues:
+        if v not in departs:
+            continue
+        dep = relire(departs[v])
+        if a_rendus:
+            p = rendu_cle("retour", v); img = lire_rgb_chemin(p)
+            res = ia.analyser(img, v); verites[v] = ("départ", f"rendu 360° retour · {p.name}")
+        elif v in abimees:
+            types = sorted(d.name for d in (DOSSIER_BLENDER / f"voiture_{v}" / "test").iterdir() if d.is_dir() and d.name != "good")
+            t = random.choice(types)
+            p, img, res = _chercher(v, t, True)
+            verites[v] = ("départ", f"NOUVEAU : {t} · {p.name}")
+        else:
+            img = lire_rgb_chemin(departs[v]["photo"])
+            res = ia.analyser(img, v); verites[v] = ("départ", "inchangée")
+        enregistrer(res, img, loc["id"], "retour", agent)
+        nouveaux, anciens = ia.nouveaux_dommages(res["zones"], dep["zones"])
+        for d in nouveaux:
+            base.ajouter_dommage(loc["id"], v, d)
+        total += len(nouveaux)
+        analyses[v] = (img, res, nouveaux, anciens)
+        blocs.append((v, dep, res, nouveaux, anciens))
+    base.terminer_location(loc["id"], agent, total)
+    return {"location": base.location(loc["id"]), "analyses": analyses, "blocs": blocs, "verites": verites, "total": total}
+
+
+def afficher_retour_demo(r):
+    l = r["location"]
+    couleur = style.ROUGE if r["total"] else style.VERT
+    with st.container(key="panel_rdemo"):
+        style.titre(f"Retour de {l['immatriculation']} · {l['client']}")
+        st.markdown(f"""<div class="kpis" style="justify-content:flex-start;gap:0 18px">
+<div class="kpi" style="border:none;text-align:left"><div class="kpi-num" style="color:{couleur}">{r['total']}</div><div class="kpi-lbl">Nouveaux dommages</div></div>
+<div class="kpi"><div class="kpi-num" style="font-size:1rem;line-height:2rem">{l['date_depart']}</div><div class="kpi-lbl">Départ</div></div>
+<div class="kpi"><div class="kpi-num" style="font-size:1rem;line-height:2rem">{l['date_retour']}</div><div class="kpi-lbl">Retour</div></div>
+</div>""", unsafe_allow_html=True)
+    viewer360.afficher(images_360("retour", r["analyses"]), titre="Voiture au retour · glisse pour tourner autour")
+    afficher_comparaison(r["blocs"], r["total"], r["verites"], cle="panel_rdemo_res")
+    st.caption("Ce retour est enregistré : la location est terminée et visible dans l'onglet Historique.")
+
+
+def page_retour_demo(vues):
+    ss = st.session_state
+    ss.setdefault("retours_demo", {})
+    with st.container(key="panel_plaque"):
+        style.titre("Démo · retour d'une voiture déjà enregistrée au départ")
+        c1, c2 = st.columns([1.2, 2], vertical_alignment="bottom")
+        plaque = c1.text_input("Immatriculation", placeholder="12345-A-6", key="plaque_demo")
+        en_cours = base.locations_en_cours()
+        c2.caption("Voitures en location : " + (", ".join(f"**{l['immatriculation']}**" for l in en_cours) or
+                   "aucune. Enregistre d'abord un départ (onglet Départ)."))
+    if not plaque:
+        return
+    cible = normaliser_plaque(plaque)
+    deja = next((r for r in ss.retours_demo.values() if normaliser_plaque(r["location"]["immatriculation"]) == cible), None)
+    loc = next((l for l in en_cours if normaliser_plaque(l["immatriculation"]) == cible), None)
+    if loc:
+        with st.spinner("La voiture revient… analyse des 4 vues et comparaison avec le départ"):
+            ss.retours_demo[loc["id"]] = retour_demo(loc, ss.utilisateur["identifiant"], vues)
+        afficher_retour_demo(ss.retours_demo[loc["id"]])
+    elif deja:
+        afficher_retour_demo(deja)
+    else:
+        st.warning(f"Aucune voiture en location avec l'immatriculation « {plaque} ».")
 
 
 # ======================= HISTORIQUE =======================
