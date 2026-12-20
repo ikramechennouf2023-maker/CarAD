@@ -15,6 +15,8 @@ import ia_app as ia
 import style
 import viewer360
 
+MATERIEL = "GPU" if ia.torch.cuda.is_available() else "CPU"   # matériel réellement utilisé par le CNN
+
 # 👉 DOSSIER DES IMAGES BLENDER (pour le mode démo) : copie ici le dossier « blender » de Fifi
 # Dataset de Fifi : on cherche à plusieurs endroits (sur le site en ligne : petit échantillon demo_data/voitures)
 _CANDIDATS = [base.RACINE / "data" / "blender", base.RACINE / "blender",
@@ -69,7 +71,13 @@ def images_360(etat, analyses):
         if anc:
             info += f" · <span style='color:#FBBF24'>{len(anc)} déjà présent(s)</span>"
         info += f"<br>vue analysée par l'IA · score {res['score']:.2f}"
-        return {"angle": angle, "image": ia.dessiner_512(photo, res, nouv, anc), "nom": ia.NOMS_VUES[vue], "info": info, "alerte": n > 0}
+        cibles = []
+        for k, z in enumerate(nouv, 1):
+            x, y = ia.centre_512(res, z)
+            cibles.append({"x": x, "y": y, "texte": f"ANOMALIE #{k:02d} | {style.NOMS_NIVEAUX[z['niveau']]} ({100 * z['indice']:.0f}%)",
+                           "sous": f"{z['position']} · {z['surface']} px"})
+        return {"angle": angle, "image": ia.dessiner_512(photo, res, nouv, anc), "nom": ia.NOMS_VUES[vue], "info": info,
+                "alerte": n > 0, "cibles": cibles}
     if rendus:
         liste = []
         for angle, p in rendus:
@@ -252,7 +260,7 @@ def page_hub():
     # ---- démo : retour par immatriculation ----
     if "immatriculation" in source:
         ss.source_prec = source
-        page_retour_demo(vues)
+        page_retour_demo(vues, facteur, vue_active)
         return
 
     # ---- scénario de démo départ → retour ----
@@ -620,7 +628,7 @@ def normaliser_plaque(p):
     return "".join(c for c in str(p).upper() if c.isalnum())
 
 
-def retour_demo(loc, agent, vues):
+def retour_demo(loc, agent, vues, facteur=1.0):
     """Simule le retour de la voiture : rendus 360° « retour » de Fifi, sinon 1 à 2 vues avec un nouveau défaut."""
     departs = {c["vue"]: c for c in base.controles(loc["id"], "depart")}
     # rendus 360° « retour » seulement si la voiture est partie saine (sinon les dommages du départ disparaîtraient)
@@ -635,15 +643,16 @@ def retour_demo(loc, agent, vues):
         dep = relire(departs[v])
         if a_rendus:
             p = rendu_cle("retour", v); img = lire_rgb_chemin(p)
-            res = ia.analyser(img, v); verites[v] = ("départ", f"rendu 360° retour · {p.name}")
+            res = ia.analyser(img, v, facteur); verites[v] = ("départ", f"rendu 360° retour · {p.name}")
         elif v in abimees:
             types = sorted(d.name for d in (DOSSIER_BLENDER / f"voiture_{v}" / "test").iterdir() if d.is_dir() and d.name != "good")
             t = random.choice(types)
-            p, img, res = _chercher(v, t, True)
+            p, img, _ = _chercher(v, t, True)
+            res = ia.analyser(img, v, facteur)
             verites[v] = ("départ", f"NOUVEAU : {t} · {p.name}")
         else:
             img = lire_rgb_chemin(departs[v]["photo"])
-            res = ia.analyser(img, v)
+            res = ia.analyser(img, v, facteur)
             verites[v] = ("départ", "inchangée" + (" (dommage déjà présent au départ)" if dep["zones"] else ""))
         enregistrer(res, img, loc["id"], "retour", agent)
         nouveaux, anciens = ia.nouveaux_dommages(res["zones"], dep["zones"])
@@ -656,44 +665,140 @@ def retour_demo(loc, agent, vues):
     return {"location": base.location(loc["id"]), "analyses": analyses, "blocs": blocs, "verites": verites, "total": total}
 
 
-def afficher_retour_demo(r):
+def _cases_bandeau(cases, r, en_cours):
+    """Remplit le bandeau immatriculation : statut, nouveaux dommages, dates."""
     l = r["location"]
-    couleur = style.ROUGE if r["total"] else style.VERT
-    with st.container(key="panel_rdemo"):
-        style.titre(f"Retour de {l['immatriculation']} · {l['client']}")
-        st.markdown(f"""<div class="kpis" style="justify-content:flex-start;gap:0 18px">
-<div class="kpi" style="border:none;text-align:left"><div class="kpi-num" style="color:{couleur}">{r['total']}</div><div class="kpi-lbl">Nouveaux dommages</div></div>
-<div class="kpi"><div class="kpi-num" style="font-size:1rem;line-height:2rem">{l['date_depart']}</div><div class="kpi-lbl">Départ</div></div>
-<div class="kpi"><div class="kpi-num" style="font-size:1rem;line-height:2rem">{l['date_retour']}</div><div class="kpi-lbl">Retour</div></div>
-</div>""", unsafe_allow_html=True)
-    viewer360.afficher(images_360("retour", r["analyses"]), titre="Voiture au retour · glisse pour tourner autour")
-    afficher_comparaison(r["blocs"], r["total"], r["verites"], cle="panel_rdemo_res")
+    reste = ", ".join(x["immatriculation"] for x in en_cours) or "AUCUNE"
+    cases[0].markdown(f'<div class="label">Voitures en location</div><div class="bande-val">{reste}</div>'
+                      f'<div class="bande-sub">location n° {l["id"]} · {l["client"]} · rendue (retour démo)</div>', unsafe_allow_html=True)
+    n = r["total"]
+    cases[1].markdown(f'<span class="pastille rouge">⚠ {n} NOUVEAU{"X" if n > 1 else ""} DOMMAGE{"S" if n > 1 else ""}</span>' if n
+                      else '<span class="pastille vert">✓ AUCUN NOUVEAU DOMMAGE</span>', unsafe_allow_html=True)
+    cases[2].markdown(f'<div class="label">Départ</div><div class="bande-val">{l["date_depart"]}</div>', unsafe_allow_html=True)
+    cases[3].markdown(f'<div class="label">Retour</div><div class="bande-val">{l["date_retour"]}</div>', unsafe_allow_html=True)
+
+
+def afficher_retour_demo(r, vue_active):
+    ss = st.session_state
+    ss.setdefault("decisions_retour", {})
+    l = r["location"]
+    # toutes les nouvelles anomalies, de la plus grave à la moins grave
+    anomalies = sorted(((v, k, z) for v, (_, _, nouv, _) in r["analyses"].items() for k, z in enumerate(nouv, 1)),
+                       key=lambda a: -a[2]["indice"])
+    gauche, droite = st.columns([62, 38], gap="small")
+
+    with droite:
+        choix = None
+        if len(anomalies) > 1:
+            with st.container(key="panel_choix"):
+                choix = st.radio("Anomalie affichée", range(len(anomalies)), horizontal=True, key=f"anom_{l['id']}",
+                                 format_func=lambda i: f"#{anomalies[i][1]:02d} · {ia.NOMS_VUES[anomalies[i][0]]}")
+        elif anomalies:
+            choix = 0
+        focus = anomalies[choix][0] if anomalies else vue_active
+        bloc = next((b for b in r["blocs"] if b[0] == focus), r["blocs"][0])
+        v, dep, res, nouveaux, anciens = bloc
+
+        # ---- comparatif départ / retour ----
+        with st.container(key="panel_cmp"):
+            n = r["total"]
+            style.titre((f'<em>{n} nouveau(x) dommage(s)</em> pendant la location' if n else "Aucun nouveau dommage")
+                        + f" · comparatif départ vs retour · {ia.NOMS_VUES[v]}")
+            c1, c2 = st.columns(2)
+            with c1:
+                tag = (f'<span class="cmp-tag mid">DÉPART · {len(dep["zones"])} DÉJÀ PRÉSENT(S)</span>' if dep["zones"]
+                       else '<span class="cmp-tag ok">DÉPART · VÉHICULE SAIN</span>')
+                st.markdown(tag, unsafe_allow_html=True)
+                st.image(ia.entourer(dep), use_container_width=True)
+            with c2:
+                tag = ('<span class="cmp-tag ko">RETOUR · ANOMALIE DÉTECTÉE</span>' if nouveaux
+                       else '<span class="cmp-tag ok">RETOUR · OK</span>')
+                st.markdown(tag, unsafe_allow_html=True)
+                st.image(ia.entourer(res, nouveaux, anciens), use_container_width=True)
+            verite = r["verites"].get(v, ("", ""))[1]
+            if verite:
+                st.markdown(f'<div class="mono" style="font-size:.66rem;color:#64748B">fichier retour : {verite}</div>', unsafe_allow_html=True)
+
+        # ---- fiche anomalie ----
+        _, modeles = ia.charger()
+        m = modeles[v]
+        auroc = m.get("image_auroc")
+        pied = (f'<div class="fiche-pied">MODÈLE <b>PatchCore · Wide-ResNet-50</b> · vue <b>{v}</b> · {MATERIEL}<br>'
+                f'SCORE IMAGE <b>{res["score"]:.2f}</b> / SEUIL <b>{res["seuil_image"]:.2f}</b>'
+                + (f' · AUROC IMAGE <b>{auroc:.3f}</b>' if auroc is not None else "") + "</div>")
+        if anomalies:
+            _, k, z = anomalies[choix]
+            sev = max(1, round(100 * z["indice"]))
+            with st.container(key="panel_fiche"):
+                st.markdown(f"""
+<div style="display:flex;justify-content:space-between;align-items:center">
+  <span class="badge {z['niveau']}">{style.NOMS_NIVEAUX[z['niveau']]}</span><span class="label">Fiche anomalie</span></div>
+<div class="fiche-titre">NOUVEAU DOMMAGE #{k:02d}</div>
+<div class="pilules"><span class="pilule">VUE : {ia.NOMS_VUES[v].upper()}</span><span class="pilule">ZONE : {z['position'].upper()}</span>
+  <span class="pilule">SURFACE : {z['surface']} px</span></div>
+<div class="sev-lbl"><span>SÉVÉRITÉ · {style.NOMS_NIVEAUX[z['niveau']]}</span><b>{sev}%</b></div>
+<div class="sev"><div style="width:{sev}%"></div></div>
+<div class="fiche-desc">Zone anormale <b>absente au départ</b> et détectée au retour sur la vue {ia.NOMS_VUES[v].lower()}.
+Pic d'anomalie <span class="mono">{z['pic']:.2f}</span> pour un seuil de zone de <span class="mono">{ia.seuil_zone(m):.2f}</span>.
+À vérifier par l'agent avant facturation au client.</div>""", unsafe_allow_html=True)
+                cle = (l["id"], v, k)
+                b1, b2 = st.columns(2)
+                if b1.button("✓ VALIDER L'ANOMALIE", type="primary", use_container_width=True, key=f"val_{cle}"):
+                    ss.decisions_retour[cle] = "valide"
+                with b2, st.container(key="btn_faux"):
+                    if st.button("✕ FAUX POSITIF", use_container_width=True, key=f"faux_{cle}"):
+                        ss.decisions_retour[cle] = "faux"
+                d = ss.decisions_retour.get(cle)
+                if d == "valide":
+                    st.markdown('<div class="decision valide">✓ Anomalie validée par l\'agent : dommage à facturer.</div>', unsafe_allow_html=True)
+                elif d == "faux":
+                    st.markdown('<div class="decision faux">✕ Marquée comme faux positif : non facturée.</div>', unsafe_allow_html=True)
+                st.markdown(pied, unsafe_allow_html=True)
+        else:
+            with st.container(key="panel_ficheok"):
+                st.markdown(f"""<span class="badge OK">OK</span>
+<div class="fiche-titre">VÉHICULE RENDU SANS NOUVEAU DOMMAGE</div>
+<div class="fiche-desc">Les 4 vues du retour correspondent à l'état du départ
+{('(les défauts déjà présents au départ ne sont pas comptés)' if any(b[2]["zones"] for b in r["blocs"]) else '')}.</div>{pied}""",
+                            unsafe_allow_html=True)
+
+    with gauche:
+        viewer360.afficher(images_360("retour", r["analyses"]), hauteur=540,
+                           titre="Voiture au retour · inspection HUD 3D", depart=ia.NOMS_VUES[focus])
+
+    with st.expander("Détail des 4 vues · départ | retour"):
+        afficher_comparaison(r["blocs"], r["total"], r["verites"], cle="panel_rdemo_res")
     st.caption("Ce retour est enregistré : la location est terminée et visible dans l'onglet Historique.")
 
 
-def page_retour_demo(vues):
+def page_retour_demo(vues, facteur=1.0, vue_active=None):
     ss = st.session_state
     ss.setdefault("retours_demo", {})
+    en_cours = base.locations_en_cours()
     with st.container(key="panel_plaque"):
-        style.titre("Démo · retour d'une voiture déjà enregistrée au départ")
-        c1, c2 = st.columns([1.2, 2], vertical_alignment="bottom")
+        c1, c2, c3, c4, c5 = st.columns([1.45, 1.7, 1.35, 1, 1], vertical_alignment="center")
         plaque = c1.text_input("Immatriculation", placeholder="12345-A-6", key="plaque_demo")
-        en_cours = base.locations_en_cours()
-        c2.caption("Voitures en location : " + (", ".join(f"**{l['immatriculation']}**" for l in en_cours) or
-                   "aucune. Enregistre d'abord un départ (onglet Départ)."))
+        cases = [c2.empty(), c3.empty(), c4.empty(), c5.empty()]
+        cases[0].markdown('<div class="label">Voitures en location</div><div class="bande-val">'
+                          + (", ".join(x["immatriculation"] for x in en_cours) or "AUCUNE") + '</div>'
+                          + ('' if en_cours else '<div class="bande-sub">Enregistre d\'abord un départ (onglet Départ).</div>'),
+                          unsafe_allow_html=True)
     if not plaque:
         return
     cible = normaliser_plaque(plaque)
     deja = next((r for r in ss.retours_demo.values() if normaliser_plaque(r["location"]["immatriculation"]) == cible), None)
-    loc = next((l for l in en_cours if normaliser_plaque(l["immatriculation"]) == cible), None)
+    loc = next((x for x in en_cours if normaliser_plaque(x["immatriculation"]) == cible), None)
     if loc:
         with st.spinner("La voiture revient… analyse des 4 vues et comparaison avec le départ"):
-            ss.retours_demo[loc["id"]] = retour_demo(loc, ss.utilisateur["identifiant"], vues)
-        afficher_retour_demo(ss.retours_demo[loc["id"]])
+            ss.retours_demo[loc["id"]] = retour_demo(loc, ss.utilisateur["identifiant"], vues, facteur)
+        r = ss.retours_demo[loc["id"]]
     elif deja:
-        afficher_retour_demo(deja)
+        r = deja
     else:
         st.warning(f"Aucune voiture en location avec l'immatriculation « {plaque} ».")
+        return
+    _cases_bandeau(cases, r, base.locations_en_cours())
+    afficher_retour_demo(r, vue_active or vues[0])
 
 
 # ======================= HISTORIQUE =======================

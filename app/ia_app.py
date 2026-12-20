@@ -198,3 +198,9 @@ def dessiner_512(photo_rgb, res, nouveaux=None, anciens=()):
         if len(xs):
             cv2.putText(img, f"{k}", (int(xs.max()) + 6, max(14, int(ys.min()))), cv2.FONT_HERSHEY_DUPLEX, 0.6, (239, 68, 68), 1, cv2.LINE_AA)
     return img
+
+
+def centre_512(res, zone):
+    """Centre d'un dommage dans l'image entière, en fraction (0-1) de la largeur / hauteur."""
+    ys, xs = np.where(vers_512(res, zone["masque"]))
+    return (float(xs.mean()) / 512, float(ys.mean()) / 512) if len(xs) else (0.5, 0.5)

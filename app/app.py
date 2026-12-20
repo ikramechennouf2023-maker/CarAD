@@ -1,5 +1,5 @@
 """
-CarAD · DEEP-INSPECT AI : contrôle des dommages des voitures de location (PatchCore).
+CarAD : contrôle des dommages des voitures de location (PatchCore).
 Lancer depuis la racine du projet :   streamlit run app/app.py
 """
 import sys
@@ -13,9 +13,18 @@ import base  # noqa: E402
 import style  # noqa: E402
 import vues  # noqa: E402
 
-st.set_page_config(page_title="DEEP-INSPECT AI · CarAD", page_icon="🚗", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="CarAD", page_icon="🚗", layout="wide", initial_sidebar_state="collapsed")
 style.appliquer()
 base.init_db()
+
+# Sur le site en ligne : le compte admin est créé à partir des Secrets (jamais écrit dans le code)
+if base.nb_utilisateurs() == 0:
+    try:
+        base.creer_utilisateur("admin", st.secrets["ADMIN_PASSWORD"], "admin", "Administrateur")
+        if "AGENT_PASSWORD" in st.secrets:
+            base.creer_utilisateur("agent1", st.secrets["AGENT_PASSWORD"], "agent", "Agent 1")
+    except Exception:
+        pass   # en local (pas de Secrets) : l'app propose de créer le compte admin
 
 u = st.session_state.get("utilisateur")
 if not u:
@@ -34,14 +43,19 @@ if u["role"] == "admin":
 actuelle = st.navigation(pages, position="hidden")
 
 # ---- barre du haut ----
+role = "ADMIN" if u["role"] == "admin" else "AGENT"
 with st.container(key="topbar"):
-    cols = st.columns([1.3] + [1] * len(pages) + [1], vertical_alignment="center")
-    cols[0].markdown('<div class="brand-title">Car<span>AD</span></div>', unsafe_allow_html=True)
-    for col, p in zip(cols[1:-1], pages):
+    cols = st.columns([2.6] + [0.95] * len(pages) + [1.45, 1.05], vertical_alignment="center")
+    cols[0].markdown('<div class="brand"><div class="brand-title">Car<span>AD</span></div>'
+                     '<div class="brand-sub">AI ANOMALY DETECTION<br>// BLENDER SYNTHETIC ENGINE</div></div>', unsafe_allow_html=True)
+    for col, p in zip(cols[1:-2], pages):
         with col.container(key="nav_actif" if p.url_path == actuelle.url_path else f"nav_{p.url_path}"):
             st.page_link(p, label=p.title)
+    cols[-2].markdown(f'<div class="status"><span>INFÉRENCE · PATCHCORE</span>'
+                      f'<span class="status-pill">{vues.MATERIEL} : ACTIF</span>'
+                      f'<span class="status-op">OPÉRATEUR · <b>{u["identifiant"]}</b> · {role}</span></div>', unsafe_allow_html=True)
     with cols[-1], st.container(key="mini_logout"):
-        if st.button("Déconnexion", use_container_width=True):
+        if st.button("⏻ Déconnexion", use_container_width=True):
             st.session_state.clear(); st.rerun()
 
 
