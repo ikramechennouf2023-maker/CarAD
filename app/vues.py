@@ -16,12 +16,17 @@ import style
 import viewer360
 
 # 👉 DOSSIER DES IMAGES BLENDER (pour le mode démo) : copie ici le dossier « blender » de Fifi
-DOSSIER_BLENDER = base.RACINE / "data" / "blender"
+# Dataset de Fifi : on cherche à plusieurs endroits (sur le site en ligne : petit échantillon demo_data/voitures)
+_CANDIDATS = [base.RACINE / "data" / "blender", base.RACINE / "blender",
+              base.RACINE / "blender" / "blender", base.RACINE / "demo_data" / "voitures"]
+DOSSIER_BLENDER = next((d for d in _CANDIDATS if (d / "voiture_avant" / "test").exists()), _CANDIDATS[0])
 
-# 👉 RENDUS 360° DE FIFI (script blender/render_turntable.py) :
+# 👉 RENDUS 360° DE FIFI (script scripts/render_turntable.py) :
 #    data/turntable/depart/angle_000.png … angle_350.png   (voiture saine)
 #    data/turntable/retour/angle_000.png … angle_350.png   (même voiture, abîmée)
 DOSSIER_360 = base.RACINE / "data" / "turntable"
+if not DOSSIER_360.exists():
+    DOSSIER_360 = base.RACINE / "demo_data" / "turntable"
 # angle de la caméra (en degrés) qui correspond à chaque vue du modèle : à vérifier avec les rendus de Fifi
 ANGLES_VUES = {"avant": 0, "droite": 90, "arriere": 180, "gauche": 270}
 
@@ -409,11 +414,20 @@ def quatre_photos(cle):
     return fichiers
 
 
-def photos_demo_depart(vues):
-    """Photos d'une voiture saine pour le départ : rendus 360° de Fifi si présents, sinon images « good » du dataset."""
+def photos_demo_depart(vues, abimee=False):
+    """Photos de départ : voiture saine, ou (abimee=True) avec 1 à 2 vues déjà abîmées (images de défauts du dataset)."""
     photos = {}
+    deja = set(random.sample(vues, random.choice([1, 2]))) if abimee and demo_disponible() else set()
     for v in vues:
-        p = rendu_cle("depart", v)
+        if v in deja:
+            types = sorted(d.name for d in (DOSSIER_BLENDER / f"voiture_{v}" / "test").iterdir() if d.is_dir() and d.name != "good")
+            t = random.choice(types)
+            trouve = _chercher(v, t, True)
+            if trouve:
+                p, img, _ = trouve
+                photos[v] = (img, f"déjà abîmée : {t} · {p.name}")
+                continue
+        p = None if abimee else rendu_cle("depart", v)
         if p is None:
             choix = [x for x in sorted((DOSSIER_BLENDER / f"voiture_{v}" / "test" / "good").iterdir())
                      if x.suffix.lower() in {".png", ".jpg", ".jpeg"}] if (DOSSIER_BLENDER / f"voiture_{v}").exists() else []
@@ -433,10 +447,19 @@ def page_depart():
         immat = c1.text_input("Immatriculation", placeholder="12345-A-6")
         client = c2.text_input("Client")
         demo = (demo_disponible() or bool(rendus_360("depart"))) and st.toggle(
-            "📸 Utiliser les photos de démo (voiture saine de Fifi)", value=True)
+            "📸 Utiliser les photos de démo (rendus Blender de Fifi)", value=True)
         if demo:
-            if "photos_dep_demo" not in ss or set(ss.photos_dep_demo) != set(vues):
-                ss.photos_dep_demo = photos_demo_depart(vues)
+            d1, d2 = st.columns([3, 1], vertical_alignment="bottom")
+            etat = d1.radio("État de la voiture au départ",
+                            ["Saine", "Déjà abîmée (1 à 2 dommages)"], horizontal=True, key="etat_dep_demo",
+                            disabled=not demo_disponible())
+            abimee = etat.startswith("Déjà")
+            autres = d2.button("🔄 AUTRES PHOTOS", use_container_width=True)
+            if autres or "photos_dep_demo" not in ss or set(ss.photos_dep_demo) != set(vues) \
+                    or ss.get("photos_dep_abimee") != abimee:
+                with st.spinner("Choix des photos de démo…"):
+                    ss.photos_dep_demo = photos_demo_depart(vues, abimee)
+                ss.photos_dep_abimee = abimee
             photos = {v: img for v, (img, _) in ss.photos_dep_demo.items()}
             cols = st.columns(len(vues))
             for col, v in zip(cols, vues):
@@ -600,8 +623,11 @@ def normaliser_plaque(p):
 def retour_demo(loc, agent, vues):
     """Simule le retour de la voiture : rendus 360° « retour » de Fifi, sinon 1 à 2 vues avec un nouveau défaut."""
     departs = {c["vue"]: c for c in base.controles(loc["id"], "depart")}
-    a_rendus = bool(rendus_360("retour"))
-    abimees = set() if a_rendus else set(random.sample(vues, random.choice([1, 2])))
+    # rendus 360° « retour » seulement si la voiture est partie saine (sinon les dommages du départ disparaîtraient)
+    a_rendus = bool(rendus_360("retour")) and not any(relire(c)["zones"] for c in departs.values())
+    # les nouveaux dommages vont de préférence sur des vues encore intactes au départ
+    intactes = [v for v in vues if v in departs and not relire(departs[v])["zones"]] or [v for v in vues if v in departs]
+    abimees = set() if a_rendus else set(random.sample(intactes, min(len(intactes), random.choice([1, 2]))))
     analyses, blocs, verites, total = {}, [], {}, 0
     for v in vues:
         if v not in departs:
@@ -617,7 +643,8 @@ def retour_demo(loc, agent, vues):
             verites[v] = ("départ", f"NOUVEAU : {t} · {p.name}")
         else:
             img = lire_rgb_chemin(departs[v]["photo"])
-            res = ia.analyser(img, v); verites[v] = ("départ", "inchangée")
+            res = ia.analyser(img, v)
+            verites[v] = ("départ", "inchangée" + (" (dommage déjà présent au départ)" if dep["zones"] else ""))
         enregistrer(res, img, loc["id"], "retour", agent)
         nouveaux, anciens = ia.nouveaux_dommages(res["zones"], dep["zones"])
         for d in nouveaux:
