@@ -177,12 +177,23 @@ def page_hub():
         c1, c2, c3, c4, c5 = st.columns([2, 2, 2, 2, 1.8], vertical_alignment="bottom")
         locs = base.locations_en_cours()
         vehicule = c1.selectbox("Véhicule", ["Inspection libre (sans location)"] + [f"{l['immatriculation']} · {l['client']}" for l in locs])
-        sources = ["Mes photos (upload)"] + (["Démo · rendus Blender de Fifi"] if demo_disponible() else [])
+        sources = ["Mes photos (upload)"] + (["Démo · rendus Blender de Fifi", "Démo · scénario location (départ → retour)"]
+                                             if demo_disponible() else [])
         source = c2.selectbox("Source des images", sources)
         c3.selectbox("Vue de la caméra", vues, key="vue_active", format_func=lambda v: ia.NOMS_VUES[v])
         facteur = c4.slider("Seuil d'alerte (× seuil appris)", 0.50, 1.50, 1.00, 0.05)
-        lancer = c5.button("🎲 NOUVELLE INSPECTION" if source.startswith("Démo") else "RELANCER L'INSPECTION", type="primary", use_container_width=True)
+        lancer = c5.button("🎬 NOUVEAU SCÉNARIO" if "scénario" in source else "🎲 NOUVELLE INSPECTION" if source.startswith("Démo")
+                           else "RELANCER L'INSPECTION", type="primary", use_container_width=True)
     vue_active = ss.vue_active
+
+    # ---- scénario de démo départ → retour ----
+    if "scénario" in source:
+        if lancer or ss.get("source_prec") != source or "scenario" not in ss:
+            with st.spinner("Scénario en cours : départ, retour, comparaison… (≈ 20 s)"):
+                ss.scenario = scenario_location(ss.utilisateur["identifiant"], vues)
+        ss.source_prec = source
+        afficher_scenario(ss.scenario)
+        return
 
     # ---- choix des photos ----
     ss.setdefault("cle_analyse", None); ss.setdefault("demo_id", 0)
@@ -363,6 +374,28 @@ def page_depart():
             st.success("Départ enregistré. Les défauts déjà présents ne seront pas comptés au retour.")
 
 
+def afficher_comparaison(blocs, total, verites=None, cle="panel_ret_res"):
+    """Départ | Retour | nouveaux dommages, pour chaque vue."""
+    with st.container(key=cle):
+        couleur = style.ROUGE if total else style.VERT
+        texte = f"{total} NOUVEAU(X) DOMMAGE(S) PENDANT LA LOCATION" if total else "VÉHICULE RENDU SANS NOUVEAU DOMMAGE"
+        st.markdown(f'<div style="font-size:1.4rem;font-weight:800;color:{couleur};margin-bottom:8px">{texte}</div>', unsafe_allow_html=True)
+        for v, dep, res, nouveaux, anciens in blocs:
+            style.titre(ia.NOMS_VUES[v])
+            c1, c2, c3 = st.columns([1, 1, 1.1])
+            vd, vr = (verites or {}).get(v, ("", ""))
+            if dep:
+                c1.image(ia.entourer(dep), caption="Départ" + (f" · vérité : {vd}" if vd else ""), use_container_width=True)
+            c2.image(ia.entourer(res, nouveaux, anciens),
+                     caption="Retour (rouge = nouveau · orange = déjà là)" + (f" · vérité : {vr}" if vr else ""), use_container_width=True)
+            with c3:
+                if not nouveaux:
+                    style.carte_defaut("OK", "Aucun nouveau dommage",
+                                       f"{len(anciens)} défaut(s) déjà présent(s) au départ" if anciens else "vue intacte", "")
+                for n, z in enumerate(nouveaux, 1):
+                    style.carte_defaut(z["niveau"], f"Nouveau dommage {n:02d}", f"zone {z['position']} · {z['surface']} px", "NOUVEAU")
+
+
 def page_retour():
     u = st.session_state.utilisateur
     en_cours = base.locations_en_cours()
@@ -393,22 +426,72 @@ def page_retour():
             total += len(nouveaux)
             blocs.append((v, dep, res, nouveaux, anciens))
     base.terminer_location(loc["id"], u["identifiant"], total)
-    with st.container(key="panel_ret_res"):
-        couleur = style.ROUGE if total else style.VERT
-        texte = f"{total} NOUVEAU(X) DOMMAGE(S) PENDANT LA LOCATION" if total else "VÉHICULE RENDU SANS NOUVEAU DOMMAGE"
-        st.markdown(f'<div style="font-size:1.4rem;font-weight:800;color:{couleur};margin-bottom:8px">{texte}</div>', unsafe_allow_html=True)
-        for v, dep, res, nouveaux, anciens in blocs:
-            style.titre(ia.NOMS_VUES[v])
-            c1, c2, c3 = st.columns([1, 1, 1.1])
-            if dep:
-                c1.image(ia.entourer(dep), caption="Départ", use_container_width=True)
-            c2.image(ia.entourer(res, nouveaux, anciens), caption="Retour (rouge = nouveau · orange = déjà là)", use_container_width=True)
-            with c3:
-                if not nouveaux:
-                    style.carte_defaut("OK", "Aucun nouveau dommage",
-                                       f"{len(anciens)} défaut(s) déjà présent(s) au départ" if anciens else "vue intacte", "")
-                for n, z in enumerate(nouveaux, 1):
-                    style.carte_defaut(z["niveau"], f"Nouveau dommage {n:02d}", f"zone {z['position']} · {z['surface']} px", "NOUVEAU")
+    afficher_comparaison(blocs, total)
+
+
+
+# ======================= SCÉNARIO DE DÉMO (départ → retour) =======================
+
+def _chercher(vue, dossier, veut_defaut, sauf=(), essais=8):
+    """Cherche une image de test que le modèle analyse comme prévu (pour une démo fiable)."""
+    photos = [p for p in sorted((DOSSIER_BLENDER / f"voiture_{vue}" / "test" / dossier).glob("*"))
+              if p.suffix.lower() in {".png", ".jpg", ".jpeg"} and p.name not in sauf]
+    random.shuffle(photos)
+    secours = None
+    for p in photos[:essais]:
+        img = cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
+        r = ia.analyser(img, vue)
+        secours = secours or (p, img, r)
+        if (r["defaut"] and r["zones"]) if veut_defaut else not r["defaut"]:
+            return p, img, r
+    return secours
+
+
+def scenario_location(agent, vues):
+    """Crée une location de démo : départ (avec parfois un défaut déjà présent), puis retour avec de nouveaux défauts."""
+    types = {v: sorted(d.name for d in (DOSSIER_BLENDER / f"voiture_{v}" / "test").iterdir() if d.is_dir() and d.name != "good")
+             for v in vues}
+    ordre = random.sample(vues, len(vues))
+    deja = ordre[0]                 # 1 vue : défaut déjà présent au départ (même photo au retour)
+    nouvelles = ordre[1:3]          # 2 vues : nouveau défaut au retour
+    loc = base.nouvelle_location(f"DEMO-{random.randint(1000, 9999)}", "Client démo", agent)
+    blocs, verites, total = [], {}, 0
+    for v in vues:
+        if v == deja:
+            t = random.choice(types[v]); p, img, r_dep = _chercher(v, t, True)
+            p2, img2, r_ret = p, img, ia.analyser(img, v)
+            verites[v] = (f"{t} · {p.name}", f"{t} (le même) · {p.name}")
+        else:
+            p, img, r_dep = _chercher(v, "good", False)
+            if v in nouvelles:
+                t = random.choice(types[v]); p2, img2, r_ret = _chercher(v, t, True)
+                verites[v] = (f"saine · {p.name}", f"{t} · {p2.name}")
+            else:
+                p2, img2, r_ret = _chercher(v, "good", False, sauf=(p.name,))
+                verites[v] = (f"saine · {p.name}", f"saine · {p2.name}")
+        enregistrer(r_dep, img, loc, "depart", agent)
+        enregistrer(r_ret, img2, loc, "retour", agent)
+        nouveaux, anciens = ia.nouveaux_dommages(r_ret["zones"], r_dep["zones"])
+        for d in nouveaux:
+            base.ajouter_dommage(loc, v, d)
+        total += len(nouveaux)
+        blocs.append((v, r_dep, r_ret, nouveaux, anciens))
+    base.terminer_location(loc, agent, total)
+    return {"location": base.location(loc), "blocs": blocs, "verites": verites, "total": total}
+
+
+def afficher_scenario(sc):
+    l = sc["location"]
+    with st.container(key="panel_scen"):
+        style.titre("Scénario de démo · location complète (départ → retour)")
+        st.markdown(f"""<div class="meta">
+<b>Location n° {l['id']} :</b> {l['immatriculation']} · {l['client']} · départ {l['date_depart']} · retour {l['date_retour']}<br>
+① <b>Départ :</b> l'agent photographie les 4 vues · ② <b>Retour :</b> nouvelles photos · ③ l'IA compare<br>
+<span style="color:#F59E0B">Orange</span> = défaut déjà présent au départ (pas compté) ·
+<span style="color:#EF4444">Rouge</span> = NOUVEAU dommage · la « vérité » vient des données Blender
+</div>""", unsafe_allow_html=True)
+    afficher_comparaison(sc["blocs"], sc["total"], sc["verites"], cle="panel_scen_res")
+    st.caption("Cette location est enregistrée : tu la retrouves dans l'onglet Historique.")
 
 
 # ======================= HISTORIQUE =======================
