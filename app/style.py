@@ -45,6 +45,20 @@ h1, h2, h3 { color: #FFFFFF; letter-spacing: .01em; }
 
 @media (max-width: 1250px) { .brand-sub { display: none; } [class*="st-key-nav_"] [data-testid="stPageLink"] p { font-size: .72rem; } }
 
+
+/* ---- téléphone ---- */
+@media (max-width: 640px) {
+  .block-container { padding-left: .6rem; padding-right: .6rem; padding-top: .6rem; }
+  .st-key-topbar { padding: 8px 10px; }
+  .st-key-topbar [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; overflow-x: auto; gap: 2px; scrollbar-width: none; }
+  .st-key-topbar [data-testid="stColumn"] { min-width: auto !important; width: auto !important; flex: 0 0 auto !important; }
+  .st-key-topbar .brand-title { font-size: 1.45rem; margin-right: 4px; }
+  .st-key-topbar .status { display: none; }
+  .st-key-topbar .stButton > button p { font-size: .7rem; }
+  [class*="st-key-nav_"] [data-testid="stPageLink"] p { font-size: .74rem; }
+  [class*="st-key-panel"] { padding: 10px 12px 12px; }
+}
+
 /* ---- cartes ---- */
 [class*="st-key-panel"] { background: rgba(13,17,23,.94); border: 1px solid #1E293B; border-radius: 12px; padding: 12px 16px 16px; }
 .panel-title { font-size: .72rem; font-weight: 700; letter-spacing: .08em; color: #94A3B8; text-transform: uppercase;
